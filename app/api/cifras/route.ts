@@ -19,6 +19,33 @@ const cifraSchema = z.object({
   userId: z.string().min(1, 'ID do usuário é obrigatório')
 })
 
+const cifraListInclude = {
+  user: {
+    select: {
+      id: true,
+      name: true,
+      email: true,
+      role: true
+    }
+  },
+  tags: {
+    include: {
+      tag: true
+    }
+  }
+} as const
+
+function parseTagFilters(tag: string | null, tagsCsv: string | null): string[] {
+  const names = [
+    ...(tag ? [tag] : []),
+    ...(tagsCsv ? tagsCsv.split(',') : [])
+  ]
+    .map((name) => name.trim())
+    .filter(Boolean)
+
+  return [...new Set(names)]
+}
+
 // GET - Listar cifras
 export async function GET(request: NextRequest) {
   try {
@@ -26,7 +53,10 @@ export async function GET(request: NextRequest) {
     const userId = searchParams.get('userId')
     const search = searchParams.get('search')
     const tag = searchParams.get('tag')
+    const tagsCsv = searchParams.get('tags')
     const includeAdminCifras = searchParams.get('includeAdminCifras') === 'true'
+    const pageParam = searchParams.get('page')
+    const paginate = pageParam !== null
 
     // Buscar informações do usuário para verificar o role
     let currentUser = null
@@ -37,93 +67,89 @@ export async function GET(request: NextRequest) {
       })
     }
 
-    let where: any = {}
-    
+    const conditions: object[] = []
+
     if (userId) {
       if (includeAdminCifras && currentUser?.role === 'USER') {
         // Para usuários USER, incluir suas próprias cifras + cifras de usuários ADMIN
-        where.OR = [
-          { userId: userId }, // Cifras próprias
-          { 
-            user: { 
-              role: 'ADMIN' 
-            } 
-          } // Cifras de usuários ADMIN
-        ]
+        conditions.push({
+          OR: [
+            { userId },
+            { user: { role: 'ADMIN' } }
+          ]
+        })
       } else {
-        // Para usuários ADMIN ou quando não incluir cifras de admin, mostrar apenas as próprias
-        where.userId = userId
+        conditions.push({ userId })
       }
     }
 
     if (search) {
-      const searchCondition = {
+      conditions.push({
         OR: [
           { title: { contains: search, mode: 'insensitive' } },
-          { artist: { contains: search, mode: 'insensitive' } },
-          { lyrics: { contains: search, mode: 'insensitive' } }
+          { artist: { contains: search, mode: 'insensitive' } }
         ]
-      }
-      
-      if (where.OR) {
-        // Se já existe OR (para incluir cifras de admin), combinar com busca
-        where.AND = [
-          { OR: where.OR },
-          searchCondition
-        ]
-        delete where.OR
-      } else {
-        where.OR = searchCondition.OR
-      }
+      })
     }
 
-    if (tag) {
-      const tagCondition = {
+    const tagNames = parseTagFilters(tag, tagsCsv)
+    if (tagNames.length > 0) {
+      conditions.push({
         tags: {
           some: {
-            name: tag
+            tag: {
+              name: { in: tagNames }
+            }
           }
         }
-      }
-      
-      if (where.AND) {
-        where.AND.push(tagCondition)
-      } else if (where.OR) {
-        where.AND = [
-          { OR: where.OR },
-          tagCondition
-        ]
-        delete where.OR
-      } else {
-        where.tags = tagCondition.tags
-      }
+      })
     }
 
-    const cifras = await prisma.cifra.findMany({
+    const where = conditions.length === 0
+      ? {}
+      : conditions.length === 1
+        ? conditions[0]
+        : { AND: conditions }
+
+    const findArgs = {
       where,
-      include: {
-        user: {
-          select: {
-            id: true,
-            name: true,
-            email: true,
-            role: true
-          }
-        },
-        tags: {
-          include: {
-            tag: true
-          }
-        }
-      },
-      orderBy: {
-        updatedAt: 'desc'
-      }
-    })
+      include: cifraListInclude,
+      orderBy: { updatedAt: 'desc' as const }
+    }
+
+    if (!paginate) {
+      const cifras = await prisma.cifra.findMany(findArgs)
+      return NextResponse.json({
+        success: true,
+        data: cifras
+      })
+    }
+
+    let page = parseInt(pageParam, 10)
+    if (Number.isNaN(page) || page < 1) page = 1
+
+    let limit = parseInt(searchParams.get('limit') || '12', 10)
+    if (Number.isNaN(limit) || limit < 1) limit = 12
+    limit = Math.min(limit, 50)
+
+    const [total, cifras] = await Promise.all([
+      prisma.cifra.count({ where }),
+      prisma.cifra.findMany({
+        ...findArgs,
+        skip: (page - 1) * limit,
+        take: limit
+      })
+    ])
 
     return NextResponse.json({
       success: true,
-      data: cifras
+      data: cifras,
+      pagination: {
+        page,
+        limit,
+        total,
+        pages: Math.ceil(total / limit)
+      }
     })
 
   } catch (error) {

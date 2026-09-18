@@ -1,12 +1,22 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { Suspense, useState, useEffect, useRef, useCallback } from "react"
+import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import {
+  Pagination,
+  PaginationContent,
+  PaginationEllipsis,
+  PaginationItem,
+  PaginationLink,
+  PaginationNext,
+  PaginationPrevious,
+} from "@/components/ui/pagination"
 import { CifraEditor } from "@/components/cifras/cifra-editor"
 import { CifraImport } from "@/components/cifras/cifra-import"
 import {
@@ -18,6 +28,9 @@ import { AuthRouteGuard } from "@/components/auth-route-guard"
 import { useAuthContext } from "@/lib/auth-context"
 import { transposeLyrics, getSemitonesDifference, NOTES, ALL_NOTES } from "@/lib/music-utils"
 import { Plus, Search, Music, Filter, Edit, Trash2, Eye, Minus, Printer, Upload } from "lucide-react"
+
+const PAGE_SIZE = 12
+const SEARCH_DEBOUNCE_MS = 400
 
 interface Cifra {
   id: string
@@ -57,12 +70,58 @@ interface Tag {
   }
 }
 
-export default function Dashboard() {
+interface PaginationState {
+  page: number
+  limit: number
+  total: number
+  pages: number
+}
+
+function parseTagsParam(value: string | null): string[] {
+  if (!value) return []
+  return [...new Set(value.split(",").map((tag) => tag.trim()).filter(Boolean))]
+}
+
+function getPageItems(current: number, total: number): Array<number | "ellipsis"> {
+  if (total <= 7) {
+    return Array.from({ length: total }, (_, i) => i + 1)
+  }
+
+  const items: Array<number | "ellipsis"> = [1]
+  const start = Math.max(2, current - 1)
+  const end = Math.min(total - 1, current + 1)
+
+  if (start > 2) items.push("ellipsis")
+  for (let i = start; i <= end; i++) items.push(i)
+  if (end < total - 1) items.push("ellipsis")
+  items.push(total)
+  return items
+}
+
+function DashboardContent() {
   const { user } = useAuthContext()
+  const router = useRouter()
+  const pathname = usePathname()
+  const searchParams = useSearchParams()
+  const requestIdRef = useRef(0)
+
+  const pageParam = parseInt(searchParams.get("page") || "1", 10)
+  const page = Number.isNaN(pageParam) || pageParam < 1 ? 1 : pageParam
+  const urlSearch = searchParams.get("search") || ""
+  const selectedTags = parseTagsParam(searchParams.get("tags"))
+  const selectedTagsKey = selectedTags.join(",")
+  const hasActiveFilters = Boolean(urlSearch) || selectedTags.length > 0
+  const searchParamsString = searchParams.toString()
+
   const [cifras, setCifras] = useState<Cifra[]>([])
   const [tags, setTags] = useState<Tag[]>([])
-  const [searchTerm, setSearchTerm] = useState("")
-  const [selectedTags, setSelectedTags] = useState<string[]>([])
+  const [searchTerm, setSearchTerm] = useState(urlSearch)
+  const [pagination, setPagination] = useState<PaginationState>({
+    page: 1,
+    limit: PAGE_SIZE,
+    total: 0,
+    pages: 0,
+  })
   const [showEditor, setShowEditor] = useState(false)
   const [editingCifra, setEditingCifra] = useState<Cifra | null>(null)
   const [viewingCifra, setViewingCifra] = useState<Cifra | null>(null)
@@ -72,13 +131,132 @@ export default function Dashboard() {
   const [importedData, setImportedData] = useState<any>(null)
   const [loadingCifras, setLoadingCifras] = useState(true)
 
-  // Carregar dados da API
+  const updateQuery = useCallback((updates: {
+    page?: number | null
+    search?: string | null
+    tags?: string[] | null
+  }) => {
+    const params = new URLSearchParams(searchParamsString)
+
+    if (updates.page !== undefined) {
+      if (!updates.page || updates.page <= 1) params.delete("page")
+      else params.set("page", String(updates.page))
+    }
+
+    if (updates.search !== undefined) {
+      const nextSearch = updates.search?.trim() || ""
+      if (!nextSearch) params.delete("search")
+      else params.set("search", nextSearch)
+    }
+
+    if (updates.tags !== undefined) {
+      if (!updates.tags || updates.tags.length === 0) params.delete("tags")
+      else params.set("tags", updates.tags.join(","))
+    }
+
+    const query = params.toString()
+    router.replace(query ? `${pathname}?${query}` : pathname)
+  }, [pathname, router, searchParamsString])
+
+  const buildPageHref = (targetPage: number) => {
+    const params = new URLSearchParams()
+    if (targetPage > 1) params.set("page", String(targetPage))
+    if (urlSearch) params.set("search", urlSearch)
+    if (selectedTags.length > 0) params.set("tags", selectedTags.join(","))
+    const query = params.toString()
+    return query ? `${pathname}?${query}` : pathname
+  }
+
+  // Sincronizar o input quando a URL muda (voltar/avançar)
+  useEffect(() => {
+    setSearchTerm(urlSearch)
+  }, [urlSearch])
+
+  // Debounce da busca para a URL
+  useEffect(() => {
+    const timeout = setTimeout(() => {
+      if (searchTerm.trim() === urlSearch.trim()) return
+      updateQuery({ search: searchTerm, page: 1 })
+    }, SEARCH_DEBOUNCE_MS)
+
+    return () => clearTimeout(timeout)
+  }, [searchTerm, urlSearch, updateQuery])
+
+  const loadCifras = useCallback(async () => {
+    if (!user?.id) return
+
+    const requestId = ++requestIdRef.current
+    setLoadingCifras(true)
+    try {
+      const includeAdminCifras = user.role === "USER"
+      const params = new URLSearchParams({
+        userId: user.id,
+        includeAdminCifras: String(includeAdminCifras),
+        page: String(page),
+        limit: String(PAGE_SIZE),
+      })
+      if (urlSearch) params.set("search", urlSearch)
+      if (selectedTagsKey) params.set("tags", selectedTagsKey)
+
+      const response = await fetch(`/api/cifras?${params.toString()}`)
+      const result = await response.json()
+
+      if (requestId !== requestIdRef.current) return
+
+      if (result.success) {
+        const nextPagination: PaginationState = result.pagination ?? {
+          page,
+          limit: PAGE_SIZE,
+          total: result.data?.length ?? 0,
+          pages: 1,
+        }
+
+        if (
+          result.data.length === 0 &&
+          nextPagination.total > 0 &&
+          page > 1
+        ) {
+          updateQuery({ page: Math.max(1, nextPagination.pages) })
+          return
+        }
+
+        setCifras(result.data)
+        setPagination(nextPagination)
+      }
+    } catch (error) {
+      console.error("Erro ao carregar cifras:", error)
+    } finally {
+      if (requestId === requestIdRef.current) {
+        setLoadingCifras(false)
+      }
+    }
+  }, [page, selectedTagsKey, updateQuery, urlSearch, user?.id, user?.role])
+
   useEffect(() => {
     if (user?.id) {
       loadCifras()
-      loadTags()
     }
-  }, [user?.id])
+  }, [user?.id, loadCifras])
+
+  useEffect(() => {
+    if (!user?.id) return
+
+    const loadTags = async () => {
+      try {
+        const includeAdminTags = user.role === "USER"
+        const response = await fetch(`/api/tags?userId=${user.id}&includeAdminTags=${includeAdminTags}`)
+        const result = await response.json()
+
+        if (result.success) {
+          setTags(result.data)
+        }
+      } catch (error) {
+        console.error("Erro ao carregar tags:", error)
+      }
+    }
+
+    loadTags()
+  }, [user?.id, user?.role])
 
   // Resetar transposição quando abrir uma nova cifra
   useEffect(() => {
@@ -86,54 +264,6 @@ export default function Dashboard() {
       setTranspositionOffset(0)
     }
   }, [viewingCifra])
-
-  const loadCifras = async () => {
-    if (!user?.id) return
-    
-    setLoadingCifras(true)
-    try {
-      // Para usuários USER, incluir cifras de admins
-      const includeAdminCifras = user.role === 'USER'
-      const response = await fetch(`/api/cifras?userId=${user.id}&includeAdminCifras=${includeAdminCifras}`)
-      const result = await response.json()
-      
-      if (result.success) {
-        setCifras(result.data)
-      }
-    } catch (error) {
-      console.error('Erro ao carregar cifras:', error)
-    } finally {
-      setLoadingCifras(false)
-    }
-  }
-
-  const loadTags = async () => {
-    if (!user?.id) return
-    
-    try {
-      // Para usuários USER, incluir tags de admins
-      const includeAdminTags = user.role === 'USER'
-      const response = await fetch(`/api/tags?userId=${user.id}&includeAdminTags=${includeAdminTags}`)
-      const result = await response.json()
-      
-      if (result.success) {
-        setTags(result.data)
-      }
-    } catch (error) {
-      console.error('Erro ao carregar tags:', error)
-    }
-  }
-
-  const filteredCifras = cifras.filter((cifra) => {
-    const matchesSearch =
-      cifra.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      cifra.artist.toLowerCase().includes(searchTerm.toLowerCase())
-
-    const cifraTagNames = cifra.tags.map(t => t.tag.name)
-    const matchesTags = selectedTags.length === 0 || selectedTags.some((tag) => cifraTagNames.includes(tag))
-
-    return matchesSearch && matchesTags
-  })
 
   const handleSaveCifra = async (data: any) => {
     if (!user?.id) {
@@ -179,8 +309,6 @@ export default function Dashboard() {
         }
         
         if (result && result.success) {
-          setCifras((prev) => prev.map((c) => (c.id === editingCifra.id ? result.data : c)))
-          // Recarregar a lista para garantir que está atualizada
           await loadCifras()
         } else {
           console.error('Erro na resposta da API:', result)
@@ -201,7 +329,11 @@ export default function Dashboard() {
         const result = await response.json()
         
         if (result.success) {
-          setCifras((prev) => [result.data, ...prev])
+          if (page !== 1) {
+            updateQuery({ page: 1 })
+          } else {
+            await loadCifras()
+          }
         }
       }
 
@@ -227,7 +359,11 @@ export default function Dashboard() {
       const result = await response.json()
       
       if (result.success) {
-        setCifras((prev) => prev.filter((c) => c.id !== deletingCifra.id))
+        if (cifras.length === 1 && page > 1) {
+          updateQuery({ page: page - 1 })
+        } else {
+          await loadCifras()
+        }
       }
     } catch (error) {
       console.error('Erro ao deletar cifra:', error)
@@ -374,7 +510,16 @@ export default function Dashboard() {
   }
 
   const toggleTag = (tagName: string) => {
-    setSelectedTags((prev) => (prev.includes(tagName) ? prev.filter((t) => t !== tagName) : [...prev, tagName]))
+    const nextTags = selectedTags.includes(tagName)
+      ? selectedTags.filter((tag) => tag !== tagName)
+      : [...selectedTags, tagName]
+    updateQuery({ tags: nextTags, page: 1 })
+  }
+
+  const goToPage = (targetPage: number) => {
+    if (targetPage < 1 || targetPage === page) return
+    if (pagination.pages > 0 && targetPage > pagination.pages) return
+    updateQuery({ page: targetPage })
   }
 
   const handleImport = (data: { title: string; artist: string; lyrics: string; originalKey: string }) => {
@@ -611,7 +756,9 @@ export default function Dashboard() {
         <div>
           <h1 className="text-2xl sm:text-3xl font-bold">Minhas Cifras</h1>
           <p className="text-sm sm:text-base text-muted-foreground">
-            {filteredCifras.length} de {cifras.length} cifras
+            {pagination.total === 0
+              ? "Nenhuma cifra"
+              : `Mostrando ${(pagination.page - 1) * pagination.limit + 1}–${Math.min(pagination.page * pagination.limit, pagination.total)} de ${pagination.total} cifras`}
           </p>
         </div>
         <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
@@ -685,22 +832,22 @@ export default function Dashboard() {
             </p>
           </CardContent>
         </Card>
-      ) : filteredCifras.length === 0 ? (
+      ) : cifras.length === 0 ? (
         <Card className="text-center py-12">
           <CardContent>
             <Music className="w-12 h-12 mx-auto text-muted-foreground mb-4" />
             <h3 className="text-lg font-medium mb-2">
-              {cifras.length === 0 ? "Nenhuma cifra disponível" : "Nenhuma cifra encontrada"}
+              {hasActiveFilters ? "Nenhuma cifra encontrada" : "Nenhuma cifra disponível"}
             </h3>
             <p className="text-muted-foreground mb-4">
-              {cifras.length === 0 
-                ? (user?.role === 'USER' 
-                    ? "Não há cifras disponíveis no momento" 
+              {hasActiveFilters
+                ? "Tente ajustar os filtros de busca."
+                : (user?.role === 'USER'
+                    ? "Não há cifras disponíveis no momento"
                     : "Comece adicionando sua primeira cifra!")
-                : "Tente ajustar os filtros de busca."
               }
             </p>
-            {cifras.length === 0 && user?.role === 'ADMIN' && (
+            {!hasActiveFilters && user?.role === 'ADMIN' && (
               <Button onClick={() => setShowEditor(true)}>
                 <Plus className="w-4 h-4 mr-2" />
                 Adicionar Primeira Cifra
@@ -709,9 +856,61 @@ export default function Dashboard() {
           </CardContent>
         </Card>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
-          {filteredCifras.map(renderCifraCard)}
-        </div>
+        <>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
+            {cifras.map(renderCifraCard)}
+          </div>
+          {pagination.pages > 1 && (
+            <Pagination className="pt-2">
+              <PaginationContent className="flex-wrap">
+                <PaginationItem>
+                  <PaginationPrevious
+                    href={buildPageHref(Math.max(1, page - 1))}
+                    onClick={(event) => {
+                      event.preventDefault()
+                      goToPage(page - 1)
+                    }}
+                    aria-disabled={page <= 1}
+                    className={page <= 1 ? "pointer-events-none opacity-50" : undefined}
+                    tabIndex={page <= 1 ? -1 : undefined}
+                  />
+                </PaginationItem>
+                {getPageItems(page, pagination.pages).map((item, index) => (
+                  item === "ellipsis" ? (
+                    <PaginationItem key={`ellipsis-${index}`}>
+                      <PaginationEllipsis />
+                    </PaginationItem>
+                  ) : (
+                    <PaginationItem key={item}>
+                      <PaginationLink
+                        href={buildPageHref(item)}
+                        isActive={item === page}
+                        onClick={(event) => {
+                          event.preventDefault()
+                          goToPage(item)
+                        }}
+                      >
+                        {item}
+                      </PaginationLink>
+                    </PaginationItem>
+                  )
+                ))}
+                <PaginationItem>
+                  <PaginationNext
+                    href={buildPageHref(Math.min(pagination.pages, page + 1))}
+                    onClick={(event) => {
+                      event.preventDefault()
+                      goToPage(page + 1)
+                    }}
+                    aria-disabled={page >= pagination.pages}
+                    className={page >= pagination.pages ? "pointer-events-none opacity-50" : undefined}
+                    tabIndex={page >= pagination.pages ? -1 : undefined}
+                  />
+                </PaginationItem>
+              </PaginationContent>
+            </Pagination>
+          )}
+        </>
       )}
 
       {/* Modal de Importação */}
@@ -780,5 +979,24 @@ export default function Dashboard() {
       </Dialog>
       </div>
     </AuthRouteGuard>
+  )
+}
+
+export default function Dashboard() {
+  return (
+    <Suspense
+      fallback={
+        <div className="container mx-auto px-4 py-4 sm:py-6">
+          <Card className="text-center py-12">
+            <CardContent>
+              <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary mx-auto mb-4"></div>
+              <h3 className="text-lg font-medium mb-2">Carregando cifras...</h3>
+            </CardContent>
+          </Card>
+        </div>
+      }
+    >
+      <DashboardContent />
+    </Suspense>
   )
 }

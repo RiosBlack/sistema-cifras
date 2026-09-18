@@ -61,6 +61,8 @@ pnpm run dev
 | `NODE_ENV` | development / production |
 
 ## Changelogs
+- [2026-09-18 — suppressHydrationWarning no body](changelogs/2026-09-18-suppress-body-hydration-warning.md)
+- [2026-09-18 — paginação de cifras no dashboard](changelogs/2026-09-18-dashboard-cifras-pagination.md)
 - [2026-08-02 — slash chords vs separadores](changelogs/2026-08-02-slash-chord-colors.md)
 - [2026-08-02 — PWA standalone](changelogs/2026-08-02-pwa-standalone.md)
 - [2026-08-02 — viewer imersivo no celular](changelogs/2026-08-02-mobile-immersive-viewer.md)

@@ -48,7 +48,7 @@ html {
 }
         `}</style>
       </head>
-      <body className={`${GeistSans.variable} ${GeistMono.variable}`}>
+      <body className={`${GeistSans.variable} ${GeistMono.variable}`} suppressHydrationWarning>
         <AuthProvider>
           <ConditionalNavigation />
           {children}
