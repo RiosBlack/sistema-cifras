@@ -106,7 +106,7 @@ export function ChordLyricAligner({ onAddLine, onChordSelect }: ChordLyricAligne
   useEffect(() => {
     if (onChordSelect) {
       // Esta função será chamada pelo seletor de acordes
-      window.insertChordInAligner = insertChord
+      (window as Window & { insertChordInAligner?: (chord: string) => void }).insertChordInAligner = insertChord
     }
   }, [onChordSelect])
 

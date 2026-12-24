@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { PrismaClient } from '@prisma/client'
 import { z } from 'zod'
+import { apiError, requireUser } from '@/lib/api-access'
 
 const prisma = new PrismaClient()
 
@@ -16,7 +17,10 @@ export async function PUT(
   { params }: { params: Promise<{ id: string; cifraId: string }> }
 ) {
   try {
+    const actor = await requireUser(request)
     const { id, cifraId } = await params
+    const repertorio = await prisma.repertorio.findUnique({ where: { id, userId: actor.id } })
+    if (!repertorio) throw apiError(404, 'Repertório não encontrado')
     const body = await request.json()
     const validatedData = repertorioCifraUpdateSchema.parse(body)
 
@@ -103,6 +107,7 @@ export async function PUT(
     })
 
   } catch (error) {
+    if (error instanceof Response) return error
     console.error('Erro ao atualizar cifra no repertório:', error)
     
     if (error instanceof z.ZodError) {
@@ -125,7 +130,10 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string; cifraId: string }> }
 ) {
   try {
+    const actor = await requireUser(request)
     const { id, cifraId } = await params
+    const repertorio = await prisma.repertorio.findUnique({ where: { id, userId: actor.id } })
+    if (!repertorio) throw apiError(404, 'Repertório não encontrado')
     // Verificar se a cifra está no repertório
     const existingCifra = await prisma.repertorioCifra.findUnique({
       where: {
@@ -159,6 +167,7 @@ export async function DELETE(
     })
 
   } catch (error) {
+    if (error instanceof Response) return error
     console.error('Erro ao remover cifra do repertório:', error)
     return NextResponse.json(
       { error: 'Erro interno do servidor' },

@@ -66,6 +66,14 @@ POST /api/auth/register
 }
 ```
 
+## Sessões e autorização
+
+O servidor emite um token assinado com `NEXTAUTH_SECRET` e validade de sete dias. No site, o token vai em um cookie HTTP-only `cifras-session`. Nas requisições de login com `X-Cifras-Client: mobile`, o app recebe o token no corpo da resposta, armazena no SecureStore e envia em `Authorization: Bearer`.
+
+`GET /api/auth/session` verifica a sessão e retorna o usuário atual. `POST /api/auth/logout` remove o cookie do site. No telefone, sair remove a sessão local e oculta os downloads vinculados à conta.
+
+As rotas autenticadas consultam a identidade e a função do usuário no servidor. Cifras e repertórios são criados para a conta autenticada. Só o titular pode alterar ou remover os seus registros.
+
 ## Segurança
 
 ### 1. Criptografia de Senhas

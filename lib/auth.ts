@@ -1,6 +1,7 @@
 import { PrismaClient } from '@prisma/client'
 import bcrypt from 'bcryptjs'
-import { NextRequest } from 'next/server'
+import type { NextRequest } from 'next/server'
+import { getSessionUserId, SESSION_COOKIE } from './session-token'
 
 const prisma = new PrismaClient()
 
@@ -48,35 +49,18 @@ export async function authenticateUser(credentials: LoginCredentials): Promise<U
 }
 
 export async function getUserById(id: string): Promise<User | null> {
-  try {
-    const user = await prisma.user.findUnique({
-      where: { id },
-      select: {
-        id: true,
-        email: true,
-        name: true,
-        role: true
-      }
-    })
-
-    return user
-  } catch (error) {
-    console.error('Erro ao buscar usuário:', error)
-    return null
-  }
-}
-
-export async function createSession(user: User) {
-  // Em uma implementação real, você criaria uma sessão JWT ou usar NextAuth.js
-  // Por enquanto, vamos simular uma sessão
-  return {
-    user,
-    expires: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000) // 7 dias
-  }
+  const user = await prisma.user.findUnique({
+    where: { id },
+    select: { id: true, email: true, name: true, role: true },
+  })
+  return user ? { ...user, name: user.name || '' } : null
 }
 
 export async function getSessionFromRequest(request: NextRequest): Promise<User | null> {
-  // Em uma implementação real, você extrairia o token JWT do cookie/header
-  // Por enquanto, vamos retornar null
-  return null
+  const authorization = request.headers.get('authorization')
+  const token = authorization
+    ? authorization.match(/^Bearer (\S+)$/i)?.[1]
+    : request.cookies.get(SESSION_COOKIE)?.value
+  const userId = await getSessionUserId(token)
+  return userId ? getUserById(userId) : null
 }

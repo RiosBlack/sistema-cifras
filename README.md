@@ -1,5 +1,7 @@
 # 🎵 Sistema de Cifras
 
+Aplicativo para iOS e Android com downloads de cifras e repertórios. Consulte o [guia do app Expo](mobile/README.md).
+
 Um sistema completo para gerenciamento de cifras musicais, desenvolvido para uso próprio e distribuído como software open source.
 
 ## 📋 Sobre o Projeto

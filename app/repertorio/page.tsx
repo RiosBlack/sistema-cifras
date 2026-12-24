@@ -1,5 +1,6 @@
 "use client"
 
+import { escapeHtml } from "@/lib/cifra-format"
 import { useState, useEffect } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -361,7 +362,7 @@ export default function RepertorioPage() {
       <!DOCTYPE html>
       <html>
         <head>
-          <title>${viewingRepertorio.name}</title>
+          <title>${escapeHtml(viewingRepertorio.name)}</title>
           <style>
             body {
               font-family: Arial, sans-serif;
@@ -438,8 +439,8 @@ export default function RepertorioPage() {
         </head>
         <body>
           <div class="header">
-            <div class="repertorio-title">${viewingRepertorio.name}</div>
-            ${viewingRepertorio.description ? `<div class="repertorio-description">${viewingRepertorio.description}</div>` : ''}
+            <div class="repertorio-title">${escapeHtml(viewingRepertorio.name)}</div>
+            ${viewingRepertorio.description ? `<div class="repertorio-description">${escapeHtml(viewingRepertorio.description)}</div>` : ''}
           </div>
           
           ${viewingRepertorio.cifras.map((repertorioCifra, index) => {
@@ -453,15 +454,15 @@ export default function RepertorioPage() {
               <div class="cifra">
                 <div class="cifra-header">
                   <div>
-                    <div class="cifra-title">${cifra.title}</div>
-                    <div class="cifra-artist">${cifra.artist}</div>
+                    <div class="cifra-title">${escapeHtml(cifra.title)}</div>
+                    <div class="cifra-artist">${escapeHtml(cifra.artist)}</div>
                   </div>
                   <div class="order">#${index + 1}</div>
                 </div>
                 
                 <div class="cifra-info">
-                  <span><strong>Tom Original:</strong> ${cifra.currentKey}</span>
-                  <span><strong>Tom no Repertório:</strong> ${repertorioCifra.selectedKey}</span>
+                  <span><strong>Tom Original:</strong> ${escapeHtml(cifra.currentKey || '')}</span>
+                  <span><strong>Tom no Repertório:</strong> ${escapeHtml(repertorioCifra.selectedKey)}</span>
                   ${finalTransposition !== 0 ? `<span><strong>Transposição:</strong> ${finalTransposition > 0 ? '+' : ''}${finalTransposition}</span>` : ''}
                 </div>
                 
@@ -523,7 +524,6 @@ export default function RepertorioPage() {
                 variant="ghost"
                 size="sm"
                 onClick={() => openAddCifraModal(repertorio)}
-                title="Adicionar cifra"
                 className="h-8 w-8 p-0"
                 disabled={!isOwnRepertorio}
                 title={!isOwnRepertorio ? "Você só pode adicionar cifras aos seus próprios repertórios" : "Adicionar cifra"}

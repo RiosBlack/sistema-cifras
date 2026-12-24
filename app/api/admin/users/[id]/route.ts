@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { PrismaClient } from '@prisma/client'
 import bcrypt from 'bcryptjs'
 import { z } from 'zod'
+import { requireUser } from '@/lib/api-access'
 
 const prisma = new PrismaClient()
 
@@ -15,11 +16,13 @@ const updateUserSchema = z.object({
 // GET - Buscar usuário por ID
 export async function GET(
   request: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    await requireUser(request, true)
+    const { id } = await params
     const user = await prisma.user.findUnique({
-      where: { id: params.id },
+      where: { id },
       select: {
         id: true,
         name: true,
@@ -46,6 +49,7 @@ export async function GET(
     return NextResponse.json({ user })
 
   } catch (error) {
+    if (error instanceof Response) return error
     console.error('Erro ao buscar usuário:', error)
     return NextResponse.json(
       { error: 'Erro interno do servidor' },
@@ -57,9 +61,11 @@ export async function GET(
 // PUT - Atualizar usuário
 export async function PUT(
   request: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    await requireUser(request, true)
+    const { id } = await params
     const body = await request.json()
     
     // Validar dados de entrada
@@ -67,7 +73,7 @@ export async function PUT(
     
     // Verificar se o usuário existe
     const existingUser = await prisma.user.findUnique({
-      where: { id: params.id }
+      where: { id }
     })
     
     if (!existingUser) {
@@ -112,7 +118,7 @@ export async function PUT(
     
     // Atualizar usuário
     const user = await prisma.user.update({
-      where: { id: params.id },
+      where: { id },
       data: updateData,
       select: {
         id: true,
@@ -130,6 +136,7 @@ export async function PUT(
     })
     
   } catch (error) {
+    if (error instanceof Response) return error
     console.error('Erro ao atualizar usuário:', error)
     
     if (error instanceof z.ZodError) {
@@ -149,12 +156,14 @@ export async function PUT(
 // DELETE - Deletar usuário
 export async function DELETE(
   request: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    await requireUser(request, true)
+    const { id } = await params
     // Verificar se o usuário existe
     const existingUser = await prisma.user.findUnique({
-      where: { id: params.id }
+      where: { id }
     })
     
     if (!existingUser) {
@@ -166,7 +175,7 @@ export async function DELETE(
     
     // Deletar usuário (cascade vai deletar cifras, repertórios e tags)
     await prisma.user.delete({
-      where: { id: params.id }
+      where: { id }
     })
     
     return NextResponse.json({
@@ -175,6 +184,7 @@ export async function DELETE(
     })
     
   } catch (error) {
+    if (error instanceof Response) return error
     console.error('Erro ao deletar usuário:', error)
     return NextResponse.json(
       { error: 'Erro interno do servidor' },

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { PrismaClient } from '@prisma/client'
 import { z } from 'zod'
+import { canReadRepertorio, requireUser, visibleRepertorioCifras } from '@/lib/api-access'
 
 const prisma = new PrismaClient()
 
@@ -15,6 +16,7 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const actor = await requireUser(request)
     const { id } = await params
     const repertorio = await prisma.repertorio.findUnique({
       where: { id },
@@ -28,14 +30,11 @@ export async function GET(
           }
         },
         cifras: {
+          where: visibleRepertorioCifras(actor),
           include: {
             cifra: {
-              select: {
-                id: true,
-                title: true,
-                artist: true,
-                currentKey: true,
-                lyrics: true
+              include: {
+                tags: { include: { tag: true } },
               }
             }
           },
@@ -44,7 +43,7 @@ export async function GET(
       }
     })
 
-    if (!repertorio) {
+    if (!repertorio || !canReadRepertorio(actor, repertorio)) {
       return NextResponse.json(
         { error: 'Repertório não encontrado' },
         { status: 404 }
@@ -57,6 +56,7 @@ export async function GET(
     })
 
   } catch (error) {
+    if (error instanceof Response) return error
     console.error('Erro ao buscar repertório:', error)
     return NextResponse.json(
       { error: 'Erro interno do servidor' },
@@ -71,6 +71,7 @@ export async function PUT(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const actor = await requireUser(request)
     const { id } = await params
     const body = await request.json()
     const validatedData = repertorioUpdateSchema.parse(body)
@@ -80,7 +81,7 @@ export async function PUT(
       where: { id }
     })
     
-    if (!existingRepertorio) {
+    if (!existingRepertorio || existingRepertorio.userId !== actor.id) {
       return NextResponse.json(
         { error: 'Repertório não encontrado' },
         { status: 404 }
@@ -89,7 +90,7 @@ export async function PUT(
 
     // Atualizar repertório
     const repertorio = await prisma.repertorio.update({
-      where: { id },
+      where: { id, userId: actor.id },
       data: {
         ...validatedData,
         updatedAt: new Date()
@@ -104,6 +105,7 @@ export async function PUT(
           }
         },
         cifras: {
+          where: visibleRepertorioCifras(actor),
           include: {
             cifra: {
               select: {
@@ -126,6 +128,7 @@ export async function PUT(
     })
 
   } catch (error) {
+    if (error instanceof Response) return error
     console.error('Erro ao atualizar repertório:', error)
     
     if (error instanceof z.ZodError) {
@@ -148,13 +151,14 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const actor = await requireUser(request)
     const { id } = await params
     // Verificar se o repertório existe
     const existingRepertorio = await prisma.repertorio.findUnique({
       where: { id }
     })
     
-    if (!existingRepertorio) {
+    if (!existingRepertorio || existingRepertorio.userId !== actor.id) {
       return NextResponse.json(
         { error: 'Repertório não encontrado' },
         { status: 404 }
@@ -163,7 +167,7 @@ export async function DELETE(
 
     // Deletar repertório (as cifras serão removidas automaticamente por cascade)
     await prisma.repertorio.delete({
-      where: { id }
+      where: { id, userId: actor.id }
     })
 
     return NextResponse.json({
@@ -172,6 +176,7 @@ export async function DELETE(
     })
 
   } catch (error) {
+    if (error instanceof Response) return error
     console.error('Erro ao deletar repertório:', error)
     return NextResponse.json(
       { error: 'Erro interno do servidor' },

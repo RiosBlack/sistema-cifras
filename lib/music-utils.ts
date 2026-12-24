@@ -69,6 +69,11 @@ export function transposeChord(chord: string, semitones: number): string {
   // Limpa o acorde antes de transpor
   chord = cleanChord(chord)
 
+  const slash = chord.match(/^(.+)\/([A-G][#b]?)$/)
+  if (slash) {
+    return `${transposeChord(slash[1], semitones)}/${transposeChord(slash[2], semitones)}`
+  }
+
   const baseNote = extractBaseNote(chord)
   const isMinor = baseNote.endsWith('m')
   
@@ -79,7 +84,7 @@ export function transposeChord(chord: string, semitones: number): string {
 
   if (currentIndex === -1) return chord
 
-  const newIndex = (currentIndex + semitones + 12) % 12
+  const newIndex = ((currentIndex + semitones) % 12 + 12) % 12
   let newNote = NOTES[newIndex]
   
   // Adiciona 'm' de volta se era um acorde menor
@@ -91,7 +96,9 @@ export function transposeChord(chord: string, semitones: number): string {
 }
 
 // Calcula a diferença em semitons entre duas notas
-export function getSemitonesDifference(fromKey: string, toKey: string): number {
+export function getSemitonesDifference(fromKey?: string | null, toKey?: string | null): number {
+  if (!fromKey || !toKey) return 0
+
   // Remove 'm' para calcular apenas a diferença entre as notas base
   const fromNoteBase = normalizeNote(fromKey.replace('m', ''))
   const toNoteBase = normalizeNote(toKey.replace('m', ''))
@@ -150,41 +157,63 @@ export function extractChords(lyrics: string): string[] {
 export function transposeLyrics(lyrics: string, semitones: number): string {
   if (semitones === 0) return lyrics
 
-  // Regex para acordes dentro de colchetes [C], [Dm7], etc.
-  const bracketChordRegex = /\[([A-G][#b]?(?:m|maj7?|dim|aug|sus[24]|add\d+|\d+)*)\]/g
+  const chord = String.raw`[A-G][#b]?(?:m|maj|M|dim|aug|sus|add|\d+)*(?:\([^)]*\))?(?:\/[A-G][#b]?)?`
+  const bracketChord = new RegExp(String.raw`\[(${chord})\]`, 'g')
+  const sectionChord = new RegExp(String.raw`(?<![\p{L}\d#])${chord}(?![\p{L}\d#])`, 'gu')
 
-  // Processar linha por linha
-  const lines = lyrics.split('\n')
-  const processedLines = lines.map(line => {
-    const trimmedLine = line.trim()
-    
-    // Se a linha é uma seção (contém dois pontos)
-    if (trimmedLine.includes(':')) {
-      const colonIndex = trimmedLine.indexOf(':')
-      const sectionName = trimmedLine.substring(0, colonIndex).trim()
-      const chordsPart = trimmedLine.substring(colonIndex + 1).trim()
-      
-      // Transpor acordes, processando cada parte separadamente para evitar capturar ## ou bb
-      // Divide por separadores mas mantém os separadores
-      const parts = chordsPart.split(/(\s*[\/→]\s*)/)
-      const transposedParts = parts.map(part => {
-        // Se é um separador, mantém como está
-        if (part.match(/^\s*[\/→]\s*$/)) return part
-        
-        // Se contém um acorde, transpõe
-        return part.replace(/\b([A-G][#b]?(?:m|maj7?|dim|aug|sus[24]|add\d+|\d+)*(?:\([^)]*\))?)\b/g, (chordMatch) => {
-          return transposeChord(chordMatch, semitones)
-        })
-      })
-      
-      return `${sectionName}: ${transposedParts.join('')}`
-    } else {
-      // Para linhas que não são seções, transpor acordes dentro de colchetes
-      return line.replace(bracketChordRegex, (match, chord) => {
-        return `[${transposeChord(chord, semitones)}]`
-      })
+  return lyrics.split('\n').map((line) => {
+    const colon = line.indexOf(':')
+    if (colon >= 0) {
+      const label = line.slice(0, colon + 1)
+      const progression = line.slice(colon + 1)
+      return label + progression.replace(sectionChord, (match) => transposeChord(match, semitones))
     }
-  })
+    return line.replace(bracketChord, (_match, match: string) => `[${transposeChord(match, semitones)}]`)
+  }).join('\n')
+}
 
-  return processedLines.join('\n')
+export function formatChordAndLyricLine(chordLine: string, lyricLine: string): string {
+  if (!chordLine.trim()) return lyricLine
+  if (!lyricLine.trim()) return chordLine
+
+  // Converte as linhas em arrays de caracteres para alinhamento
+  const chords = chordLine.split("")
+  const lyrics = lyricLine.split("")
+
+  let result = ""
+  let chordBuffer = ""
+  let inChord = false
+
+  // Processa caractere por caractere
+  for (let i = 0; i < Math.max(chords.length, lyrics.length); i++) {
+    const chord = chords[i] || " "
+    const lyric = lyrics[i] || " "
+
+    // Se encontrou um acorde (não é espaço)
+    if (chord !== " " && !inChord) {
+      // Inicia um novo acorde
+      chordBuffer = chord
+      inChord = true
+    } else if (chord !== " " && inChord) {
+      // Continua construindo o acorde
+      chordBuffer += chord
+    } else if (chord === " " && inChord) {
+      // Terminou o acorde, adiciona ao resultado
+      result += `[${chordBuffer}]`
+      chordBuffer = ""
+      inChord = false
+    }
+
+    // Adiciona a letra se não estiver em espaço
+    if (lyric !== " " || !inChord) {
+      result += lyric
+    }
+  }
+
+  // Se terminou com um acorde pendente
+  if (inChord && chordBuffer) {
+    result += `[${chordBuffer}]`
+  }
+
+  return result
 }
