@@ -1,5 +1,6 @@
 "use client"
 
+import { escapeHtml } from "@/lib/cifra-format"
 import { Suspense, useState, useEffect, useRef, useCallback } from "react"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { Button } from "@/components/ui/button"
@@ -26,7 +27,7 @@ import {
 } from "@/components/cifras/cifra-lyrics-display"
 import { AuthRouteGuard } from "@/components/auth-route-guard"
 import { useAuthContext } from "@/lib/auth-context"
-import { transposeLyrics, getSemitonesDifference, NOTES, ALL_NOTES } from "@/lib/music-utils"
+import { transposeLyrics, getSemitonesDifference, transposeChord, ALL_NOTES } from "@/lib/music-utils"
 import { Plus, Search, Music, Filter, Edit, Trash2, Eye, Minus, Printer, Upload } from "lucide-react"
 
 const PAGE_SIZE = 12
@@ -372,21 +373,11 @@ function DashboardContent() {
     }
   }
 
-  const getCurrentKey = (originalKey: string, offset: number) => {
-    if (offset === 0) return originalKey
-    
-    const originalIndex = NOTES.indexOf(originalKey)
-    if (originalIndex === -1) return originalKey
-    
-    const newIndex = (originalIndex + offset + 12) % 12
-    return NOTES[newIndex]
-  }
-
   const handlePrintCifra = (cifra: Cifra) => {
     const printWindow = window.open('', '_blank')
     if (!printWindow) return
 
-    const currentKey = getCurrentKey(cifra.originalKey, transpositionOffset)
+    const currentKey = transposeChord(cifra.currentKey || cifra.originalKey || '', transpositionOffset)
     const transposedLyrics = transpositionOffset !== 0 
       ? transposeLyrics(cifra.lyrics, transpositionOffset)
       : cifra.lyrics
@@ -395,7 +386,7 @@ function DashboardContent() {
       <!DOCTYPE html>
       <html>
         <head>
-          <title>${cifra.title} - ${cifra.artist}</title>
+          <title>${escapeHtml(cifra.title)} - ${escapeHtml(cifra.artist)}</title>
           <style>
             body {
               font-family: Arial, sans-serif;
@@ -473,11 +464,11 @@ function DashboardContent() {
         </head>
         <body>
           <div class="header">
-            <div class="cifra-title">${cifra.title}</div>
-            <div class="cifra-artist">${cifra.artist}</div>
+            <div class="cifra-title">${escapeHtml(cifra.title)}</div>
+            <div class="cifra-artist">${escapeHtml(cifra.artist)}</div>
             <div class="cifra-info">
-              <span><strong>Tom Original:</strong> ${cifra.originalKey}</span>
-              <span><strong>Tom Atual:</strong> ${currentKey}</span>
+              <span><strong>Tom Original:</strong> ${escapeHtml(cifra.originalKey || '')}</span>
+              <span><strong>Tom Atual:</strong> ${escapeHtml(currentKey || '')}</span>
               ${transpositionOffset !== 0 ? `<span><strong>Transposição:</strong> ${transpositionOffset > 0 ? '+' : ''}${transpositionOffset}</span>` : ''}
               ${cifra.capoPosition > 0 ? `<span><strong>Capotraste:</strong> ${cifra.capoPosition}ª casa</span>` : ''}
             </div>
@@ -486,7 +477,7 @@ function DashboardContent() {
           ${cifra.notes ? `
             <div class="notes">
               <div class="notes-title">Notas:</div>
-              <div>${cifra.notes}</div>
+              <div>${escapeHtml(cifra.notes)}</div>
             </div>
           ` : ''}
           
@@ -495,7 +486,7 @@ function DashboardContent() {
           ${cifra.tags && cifra.tags.length > 0 ? `
             <div class="tags">
               ${cifra.tags.map((tag: any) => `
-                <span class="tag">${typeof tag === 'string' ? tag : tag.name || tag.tag?.name}</span>
+                <span class="tag">${escapeHtml(typeof tag === 'string' ? tag : tag.name || tag.tag?.name || '')}</span>
               `).join('')}
             </div>
           ` : ''}
@@ -615,48 +606,12 @@ function DashboardContent() {
       ? transposeLyrics(viewingCifra.lyrics, transpositionOffset)
       : viewingCifra.lyrics
 
-    // Determina se o tom original é menor
-    const isMinorKey = viewingCifra.originalKey.endsWith('m')
-    
-    // Filtra as notas baseado no tipo de tom
-    const availableNotes = isMinorKey 
-      ? ALL_NOTES.filter(note => note.endsWith('m')) // Apenas tons menores
-      : ALL_NOTES.filter(note => !note.endsWith('m')) // Apenas tons maiores
+    const baseKey = viewingCifra.currentKey || viewingCifra.originalKey || ''
+    const availableNotes = ALL_NOTES.filter((note) => note.endsWith('m') === baseKey.endsWith('m'))
+    const currentKey = transposeChord(baseKey, transpositionOffset)
 
-    // Calcular o tom atual baseado na transposição
-    const getCurrentKey = () => {
-      if (transpositionOffset === 0) return viewingCifra.currentKey
-      
-      const originalIndex = NOTES.indexOf(viewingCifra.currentKey.replace('m', ''))
-      if (originalIndex === -1) return viewingCifra.currentKey
-      
-      const newIndex = (originalIndex + transpositionOffset + 12) % 12
-      let newKey = NOTES[newIndex]
-      
-      // Adiciona 'm' de volta se era um tom menor
-      if (isMinorKey) {
-        newKey = newKey + 'm'
-      }
-      
-      return newKey
-    }
-
-    const currentKey = getCurrentKey()
-
-    // Função para lidar com mudança de tom
     const handleKeyChange = (newKey: string) => {
-      if (newKey === viewingCifra.currentKey) {
-        // Se selecionou o tom original, resetar transposição
-        setTranspositionOffset(0)
-      } else {
-        const originalIndex = NOTES.indexOf(viewingCifra.currentKey.replace('m', ''))
-        const newIndex = NOTES.indexOf(newKey.replace('m', ''))
-        
-        if (originalIndex !== -1 && newIndex !== -1) {
-          const offset = (newIndex - originalIndex + 12) % 12
-          setTranspositionOffset(offset)
-        }
-      }
+      setTranspositionOffset(getSemitonesDifference(baseKey, newKey))
     }
 
     return (

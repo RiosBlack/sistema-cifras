@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { PrismaClient } from '@prisma/client'
 import { z } from 'zod'
+import { apiError, canReadRepertorio, requireUser, visibleRepertorioCifras } from '@/lib/api-access'
 
 const prisma = new PrismaClient()
 
@@ -16,6 +17,7 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const actor = await requireUser(request)
     const { id } = await params
     const body = await request.json()
     const validatedData = repertorioCifraSchema.parse(body)
@@ -25,7 +27,7 @@ export async function POST(
       where: { id }
     })
     
-    if (!repertorio) {
+    if (!repertorio || repertorio.userId !== actor.id) {
       return NextResponse.json(
         { error: 'Repertório não encontrado' },
         { status: 404 }
@@ -34,10 +36,11 @@ export async function POST(
 
     // Verificar se a cifra existe
     const cifra = await prisma.cifra.findUnique({
-      where: { id: validatedData.cifraId }
+      where: { id: validatedData.cifraId },
+      include: { user: { select: { role: true } } }
     })
     
-    if (!cifra) {
+    if (!cifra || (cifra.userId !== actor.id && cifra.user.role !== 'ADMIN')) {
       return NextResponse.json(
         { error: 'Cifra não encontrada' },
         { status: 404 }
@@ -97,6 +100,7 @@ export async function POST(
     })
 
   } catch (error) {
+    if (error instanceof Response) return error
     console.error('Erro ao adicionar cifra ao repertório:', error)
     
     if (error instanceof z.ZodError) {
@@ -119,9 +123,17 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const actor = await requireUser(request)
     const { id } = await params
+    const repertorio = await prisma.repertorio.findUnique({
+      where: { id },
+      include: { user: { select: { role: true } } }
+    })
+    if (!repertorio || !canReadRepertorio(actor, repertorio)) {
+      throw apiError(404, 'Repertório não encontrado')
+    }
     const cifras = await prisma.repertorioCifra.findMany({
-      where: { repertorioId: id },
+      where: { repertorioId: id, ...visibleRepertorioCifras(actor) },
       include: {
         cifra: {
           select: {
@@ -142,6 +154,7 @@ export async function GET(
     })
 
   } catch (error) {
+    if (error instanceof Response) return error
     console.error('Erro ao buscar cifras do repertório:', error)
     return NextResponse.json(
       { error: 'Erro interno do servidor' },

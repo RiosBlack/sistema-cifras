@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { PrismaClient } from '@prisma/client'
+import { requireUser } from '@/lib/api-access'
 
 const prisma = new PrismaClient()
 
@@ -7,36 +8,13 @@ const prisma = new PrismaClient()
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url)
-    const userId = searchParams.get('userId')
+    const user = await requireUser(request)
     const includeAdminTags = searchParams.get('includeAdminTags') === 'true'
-
-    // Buscar informações do usuário para verificar o role
-    let currentUser = null
-    if (userId) {
-      currentUser = await prisma.user.findUnique({
-        where: { id: userId },
-        select: { id: true, role: true }
-      })
-    }
-
-    let where: any = {}
-    
-    if (userId) {
-      if (includeAdminTags && currentUser?.role === 'USER') {
-        // Para usuários USER, incluir suas próprias tags + tags de usuários ADMIN
-        where.OR = [
-          { userId: userId }, // Tags próprias
-          { 
-            user: { 
-              role: 'ADMIN' 
-            } 
-          } // Tags de usuários ADMIN
-        ]
-      } else {
-        // Para usuários ADMIN ou quando não incluir tags de admin, mostrar apenas as próprias
-        where.userId = userId
-      }
-    }
+    const where = includeAdminTags
+      ? user.role === 'ADMIN'
+        ? {}
+        : { OR: [{ userId: user.id }, { user: { role: 'ADMIN' as const } }] }
+      : { userId: user.id }
 
     const tags = await prisma.tag.findMany({
       where,
@@ -60,6 +38,7 @@ export async function GET(request: NextRequest) {
     })
 
   } catch (error) {
+    if (error instanceof Response) return error
     console.error('Erro ao buscar tags:', error)
     return NextResponse.json(
       { error: 'Erro interno do servidor' },

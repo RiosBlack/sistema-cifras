@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { PrismaClient } from '@prisma/client'
 import { z } from 'zod'
+import { canReadCifra, requireUser } from '@/lib/api-access'
 
 const prisma = new PrismaClient()
 
@@ -10,29 +11,31 @@ const cifraUpdateSchema = z.object({
   originalKey: z.string().optional(),
   currentKey: z.string().optional(),
   capoPosition: z.number().int().min(0).optional(),
-  difficulty: z.enum(['FACIL', 'MEDIO', 'DIFICIL']).optional(),
+  difficulty: z.enum(['FACIL', 'MEDIO', 'DIFICIL']).nullable().optional(),
   lyrics: z.string().min(1, 'Letra é obrigatória').optional(),
   chords: z.any().optional(),
   chordsOriginal: z.any().optional(),
   notes: z.string().optional(),
-  tags: z.array(z.string()).optional(),
-  userId: z.string().optional() // Adicionar userId como opcional
+  tags: z.array(z.string()).optional()
 })
 
 // GET - Buscar cifra por ID
 export async function GET(
   request: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const actor = await requireUser(request)
+    const { id } = await params
     const cifra = await prisma.cifra.findUnique({
-      where: { id: params.id },
+      where: { id },
       include: {
         user: {
           select: {
             id: true,
             name: true,
-            email: true
+            email: true,
+            role: true
           }
         },
         tags: {
@@ -43,7 +46,7 @@ export async function GET(
       }
     })
 
-    if (!cifra) {
+    if (!cifra || !canReadCifra(actor, cifra)) {
       return NextResponse.json(
         { error: 'Cifra não encontrada' },
         { status: 404 }
@@ -56,6 +59,7 @@ export async function GET(
     })
 
   } catch (error) {
+    if (error instanceof Response) return error
     console.error('Erro ao buscar cifra:', error)
     return NextResponse.json(
       { error: 'Erro interno do servidor' },
@@ -67,9 +71,11 @@ export async function GET(
 // PUT - Atualizar cifra
 export async function PUT(
   request: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const actor = await requireUser(request)
+    const { id } = await params
     const body = await request.json()
     
     // Validar dados de entrada
@@ -77,10 +83,10 @@ export async function PUT(
     
     // Verificar se a cifra existe
     const existingCifra = await prisma.cifra.findUnique({
-      where: { id: params.id }
+      where: { id }
     })
     
-    if (!existingCifra) {
+    if (!existingCifra || existingCifra.userId !== actor.id) {
       return NextResponse.json(
         { error: 'Cifra não encontrada' },
         { status: 404 }
@@ -93,7 +99,7 @@ export async function PUT(
     // Atualizar cifra (sem tags)
     
     const cifra = await prisma.cifra.update({
-      where: { id: params.id },
+      where: { id, userId: actor.id },
       data: {
         ...cifraData,
         updatedAt: new Date()
@@ -103,7 +109,8 @@ export async function PUT(
           select: {
             id: true,
             name: true,
-            email: true
+            email: true,
+            role: true
           }
         },
         tags: {
@@ -119,11 +126,11 @@ export async function PUT(
     if (validatedData.tags !== undefined) {
       // Remover todas as tags existentes
       await prisma.cifraTag.deleteMany({
-        where: { cifraId: params.id }
+        where: { cifraId: id }
       })
 
       // Adicionar novas tags
-      for (const tagName of validatedData.tags) {
+      for (const tagName of new Set(validatedData.tags)) {
         // Verificar se a tag já existe
         let tag = await prisma.tag.findFirst({
           where: {
@@ -145,7 +152,7 @@ export async function PUT(
         // Conectar tag à cifra
         await prisma.cifraTag.create({
           data: {
-            cifraId: params.id,
+            cifraId: id,
             tagId: tag.id
           }
         })
@@ -154,13 +161,14 @@ export async function PUT(
 
     // Buscar cifra completa com tags atualizadas
     const cifraCompleta = await prisma.cifra.findUnique({
-      where: { id: params.id },
+      where: { id },
       include: {
         user: {
           select: {
             id: true,
             name: true,
-            email: true
+            email: true,
+            role: true
           }
         },
         tags: {
@@ -178,6 +186,7 @@ export async function PUT(
     })
 
   } catch (error) {
+    if (error instanceof Response) return error
     console.error('Erro ao atualizar cifra:', error)
     
     if (error instanceof z.ZodError) {
@@ -199,15 +208,17 @@ export async function PUT(
 // DELETE - Deletar cifra
 export async function DELETE(
   request: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const actor = await requireUser(request)
+    const { id } = await params
     // Verificar se a cifra existe
     const existingCifra = await prisma.cifra.findUnique({
-      where: { id: params.id }
+      where: { id }
     })
     
-    if (!existingCifra) {
+    if (!existingCifra || existingCifra.userId !== actor.id) {
       return NextResponse.json(
         { error: 'Cifra não encontrada' },
         { status: 404 }
@@ -216,7 +227,7 @@ export async function DELETE(
 
     // Deletar cifra (as tags serão removidas automaticamente por cascade)
     await prisma.cifra.delete({
-      where: { id: params.id }
+      where: { id, userId: actor.id }
     })
 
     return NextResponse.json({
@@ -225,6 +236,7 @@ export async function DELETE(
     })
 
   } catch (error) {
+    if (error instanceof Response) return error
     console.error('Erro ao deletar cifra:', error)
     return NextResponse.json(
       { error: 'Erro interno do servidor' },

@@ -1,52 +1,24 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { PrismaClient } from '@prisma/client'
 import { z } from 'zod'
+import { requireUser, visibleRepertorioCifras } from '@/lib/api-access'
 
 const prisma = new PrismaClient()
 
 const repertorioSchema = z.object({
   name: z.string().min(1, 'Nome é obrigatório'),
-  description: z.string().optional(),
-  userId: z.string().min(1, 'User ID é obrigatório')
+  description: z.string().optional()
 })
 
 // GET - Listar repertórios
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url)
-    const userId = searchParams.get('userId')
+    const user = await requireUser(request)
     const includeAdminRepertorios = searchParams.get('includeAdminRepertorios') === 'true'
-
-    if (!userId) {
-      return NextResponse.json(
-        { error: 'User ID é obrigatório' },
-        { status: 400 }
-      )
-    }
-
-    // Buscar informações do usuário para verificar o role
-    let currentUser = null
-    currentUser = await prisma.user.findUnique({
-      where: { id: userId },
-      select: { id: true, role: true }
-    })
-
-    let where: any = {}
-    
-    if (includeAdminRepertorios && currentUser?.role === 'USER') {
-      // Para usuários USER, incluir seus próprios repertórios + repertórios de usuários ADMIN
-      where.OR = [
-        { userId: userId }, // Repertórios próprios
-        { 
-          user: { 
-            role: 'ADMIN' 
-          } 
-        } // Repertórios de usuários ADMIN
-      ]
-    } else {
-      // Para usuários ADMIN ou quando não incluir repertórios de admin, mostrar apenas os próprios
-      where.userId = userId
-    }
+    const where = includeAdminRepertorios && user.role === 'USER'
+      ? { OR: [{ userId: user.id }, { user: { role: 'ADMIN' as const } }] }
+      : { userId: user.id }
 
     const repertorios = await prisma.repertorio.findMany({
       where,
@@ -60,6 +32,7 @@ export async function GET(request: NextRequest) {
           }
         },
         cifras: {
+          where: visibleRepertorioCifras(user),
           include: {
             cifra: {
               select: {
@@ -83,6 +56,7 @@ export async function GET(request: NextRequest) {
     })
 
   } catch (error) {
+    if (error instanceof Response) return error
     console.error('Erro ao buscar repertórios:', error)
     return NextResponse.json(
       { error: 'Erro interno do servidor' },
@@ -94,11 +68,12 @@ export async function GET(request: NextRequest) {
 // POST - Criar repertório
 export async function POST(request: NextRequest) {
   try {
+    const user = await requireUser(request)
     const body = await request.json()
     const validatedData = repertorioSchema.parse(body)
 
     const repertorio = await prisma.repertorio.create({
-      data: validatedData,
+      data: { ...validatedData, userId: user.id },
       include: {
         user: {
           select: {
@@ -109,6 +84,7 @@ export async function POST(request: NextRequest) {
           }
         },
         cifras: {
+          where: visibleRepertorioCifras(user),
           include: {
             cifra: {
               select: {
@@ -131,6 +107,7 @@ export async function POST(request: NextRequest) {
     })
 
   } catch (error) {
+    if (error instanceof Response) return error
     console.error('Erro ao criar repertório:', error)
     
     if (error instanceof z.ZodError) {

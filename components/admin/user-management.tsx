@@ -72,7 +72,7 @@ export function UserManagement({ mode, user, onSuccess, onCancel }: UserManageme
   const [error, setError] = useState<string | null>(null)
 
   const schema = mode === 'create' ? createUserSchema : updateUserSchema
-  type FormData = mode extends 'create' ? CreateUserData : UpdateUserData
+  type FormData = CreateUserData | UpdateUserData
 
   const {
     register,

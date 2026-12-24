@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { authenticateUser, createSession } from '@/lib/auth'
+import { authenticateUser } from '@/lib/auth'
+import { createSessionToken, SESSION_COOKIE, SESSION_SECONDS } from '@/lib/session-token'
 import { z } from 'zod'
 
 const loginSchema = z.object({
-  email: z.string().email(),
-  password: z.string().min(6)
+  email: z.string().email('E-mail inválido'),
+  password: z.string().min(6, 'Senha deve ter pelo menos 6 caracteres')
 })
 
 export async function POST(request: NextRequest) {
@@ -24,22 +25,21 @@ export async function POST(request: NextRequest) {
       )
     }
     
-    // Criar sessão
-    const session = await createSession(user)
-    
-    // Em uma implementação real, você definiria cookies de sessão aqui
-    // Por enquanto, vamos retornar os dados do usuário
-    
-    return NextResponse.json({
-      success: true,
-      user: {
-        id: user.id,
-        email: user.email,
-        name: user.name,
-        role: user.role
-      }
+    const token = await createSessionToken(user.id)
+    const headers = { 'Cache-Control': 'no-store' }
+    if (request.headers.get('x-cifras-client') === 'mobile') {
+      return NextResponse.json({ success: true, user, token }, { headers })
+    }
+
+    const response = NextResponse.json({ success: true, user }, { headers })
+    response.cookies.set(SESSION_COOKIE, token, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'lax',
+      path: '/',
+      maxAge: SESSION_SECONDS,
     })
-    
+    return response
   } catch (error) {
     console.error('Erro no login:', error)
     

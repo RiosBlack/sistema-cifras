@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { PrismaClient } from '@prisma/client'
 import bcrypt from 'bcryptjs'
 import { z } from 'zod'
+import { requireUser } from '@/lib/api-access'
 
 const prisma = new PrismaClient()
 
@@ -21,6 +22,7 @@ const updateUserSchema = z.object({
 // GET - Listar usuários
 export async function GET(request: NextRequest) {
   try {
+    await requireUser(request, true)
     const { searchParams } = new URL(request.url)
     const page = parseInt(searchParams.get('page') || '1')
     const limit = parseInt(searchParams.get('limit') || '10')
@@ -79,6 +81,7 @@ export async function GET(request: NextRequest) {
     })
 
   } catch (error) {
+    if (error instanceof Response) return error
     console.error('Erro ao listar usuários:', error)
     return NextResponse.json(
       { error: 'Erro interno do servidor' },
@@ -90,6 +93,7 @@ export async function GET(request: NextRequest) {
 // POST - Criar usuário
 export async function POST(request: NextRequest) {
   try {
+    await requireUser(request, true)
     const body = await request.json()
     
     // Validar dados de entrada
@@ -133,6 +137,7 @@ export async function POST(request: NextRequest) {
     })
     
   } catch (error) {
+    if (error instanceof Response) return error
     console.error('Erro ao criar usuário:', error)
     
     if (error instanceof z.ZodError) {

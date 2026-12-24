@@ -15,7 +15,7 @@ import { ChordSelector } from "./chord-selector"
 import { TransposeControls } from "./transpose-controls"
 import { CifraLyricsDisplay } from "./cifra-lyrics-display"
 import { Save, Music, Tag, X } from "lucide-react"
-import { NOTES, ALL_NOTES, transposeLyrics, extractChords, getSemitonesDifference } from "@/lib/music-utils"
+import { NOTES, ALL_NOTES, transposeLyrics, extractChords, getSemitonesDifference, formatChordAndLyricLine } from "@/lib/music-utils"
 import { SectionChordBuilder } from "./section-chord-builder"
 
 declare global {
@@ -30,6 +30,8 @@ interface CifraEditorProps {
     title: string
     artist: string
     originalKey: string
+    currentKey?: string | null
+    capoPosition?: number
     lyrics: string
     tags: Array<{
       cifraId: string
@@ -57,7 +59,7 @@ export function CifraEditor({ initialData, availableTags, onSave, onCancel }: Ci
     title: initialData?.title || "",
     artist: initialData?.artist || "",
     originalKey: initialData?.originalKey || "C",
-    currentKey: initialData?.originalKey || "C",
+    currentKey: initialData?.currentKey || initialData?.originalKey || "C",
     lyrics: initialData?.lyrics || "",
     chordsLine: "", // Nova linha para acordes temporária
     lyricsLine: "", // Nova linha para letra temporária
@@ -67,7 +69,7 @@ export function CifraEditor({ initialData, availableTags, onSave, onCancel }: Ci
         ? initialData.tags as string[]
         : (initialData.tags as any[]).map(t => t.tag.name)
       : [],
-    capoPosition: 0,
+    capoPosition: initialData?.capoPosition ?? 0,
   })
 
   const [newTag, setNewTag] = useState("")
@@ -222,52 +224,6 @@ export function CifraEditor({ initialData, availableTags, onSave, onCancel }: Ci
     handleInputChange("lyricsLine", "")
   }
 
-  const formatChordAndLyricLine = (chordLine: string, lyricLine: string): string => {
-    if (!chordLine.trim()) return lyricLine
-    if (!lyricLine.trim()) return chordLine
-
-    // Converte as linhas em arrays de caracteres para alinhamento
-    const chords = chordLine.split("")
-    const lyrics = lyricLine.split("")
-
-    let result = ""
-    let chordBuffer = ""
-    let inChord = false
-
-    // Processa caractere por caractere
-    for (let i = 0; i < Math.max(chords.length, lyrics.length); i++) {
-      const chord = chords[i] || " "
-      const lyric = lyrics[i] || " "
-
-      // Se encontrou um acorde (não é espaço)
-      if (chord !== " " && !inChord) {
-        // Inicia um novo acorde
-        chordBuffer = chord
-        inChord = true
-      } else if (chord !== " " && inChord) {
-        // Continua construindo o acorde
-        chordBuffer += chord
-      } else if (chord === " " && inChord) {
-        // Terminou o acorde, adiciona ao resultado
-        result += `[${chordBuffer}]`
-        chordBuffer = ""
-        inChord = false
-      }
-
-      // Adiciona a letra se não estiver em espaço
-      if (lyric !== " " || !inChord) {
-        result += lyric
-      }
-    }
-
-    // Se terminou com um acorde pendente
-    if (inChord && chordBuffer) {
-      result += `[${chordBuffer}]`
-    }
-
-    return result
-  }
-
   const handleReset = () => {
     const semitones = getSemitonesDifference(formData.currentKey, formData.originalKey)
     const resetLyrics = transposeLyrics(formData.lyrics, semitones)
@@ -276,7 +232,7 @@ export function CifraEditor({ initialData, availableTags, onSave, onCancel }: Ci
       ...prev,
       currentKey: formData.originalKey,
       lyrics: resetLyrics,
-      capoPosition: 0,
+      capoPosition: initialData?.capoPosition ?? 0,
     }))
   }
 

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { PrismaClient } from '@prisma/client'
 import { z } from 'zod'
+import { requireUser } from '@/lib/api-access'
 
 const prisma = new PrismaClient()
 
@@ -10,13 +11,12 @@ const cifraSchema = z.object({
   originalKey: z.string().optional(),
   currentKey: z.string().optional(),
   capoPosition: z.number().int().min(0).default(0),
-  difficulty: z.enum(['FACIL', 'MEDIO', 'DIFICIL']).optional(),
+  difficulty: z.enum(['FACIL', 'MEDIO', 'DIFICIL']).nullable().optional(),
   lyrics: z.string().min(1, 'Letra é obrigatória'),
   chords: z.any().optional(),
   chordsOriginal: z.any().optional(),
   notes: z.string().optional(),
-  tags: z.array(z.string()).default([]),
-  userId: z.string().min(1, 'ID do usuário é obrigatório')
+  tags: z.array(z.string()).default([])
 })
 
 const cifraListInclude = {
@@ -50,7 +50,8 @@ function parseTagFilters(tag: string | null, tagsCsv: string | null): string[] {
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url)
-    const userId = searchParams.get('userId')
+    const currentUser = await requireUser(request)
+    const userId = currentUser.id
     const search = searchParams.get('search')
     const tag = searchParams.get('tag')
     const tagsCsv = searchParams.get('tags')
@@ -58,29 +59,11 @@ export async function GET(request: NextRequest) {
     const pageParam = searchParams.get('page')
     const paginate = pageParam !== null
 
-    // Buscar informações do usuário para verificar o role
-    let currentUser = null
-    if (userId) {
-      currentUser = await prisma.user.findUnique({
-        where: { id: userId },
-        select: { id: true, role: true }
-      })
-    }
-
     const conditions: object[] = []
-
-    if (userId) {
-      if (includeAdminCifras && currentUser?.role === 'USER') {
-        // Para usuários USER, incluir suas próprias cifras + cifras de usuários ADMIN
-        conditions.push({
-          OR: [
-            { userId },
-            { user: { role: 'ADMIN' } }
-          ]
-        })
-      } else {
-        conditions.push({ userId })
-      }
+    if (!includeAdminCifras) {
+      conditions.push({ userId })
+    } else if (currentUser.role === 'USER') {
+      conditions.push({ OR: [{ userId }, { user: { role: 'ADMIN' } }] })
     }
 
     if (search) {
@@ -153,6 +136,7 @@ export async function GET(request: NextRequest) {
     })
 
   } catch (error) {
+    if (error instanceof Response) return error
     console.error('Erro ao buscar cifras:', error)
     return NextResponse.json(
       { error: 'Erro interno do servidor' },
@@ -164,22 +148,8 @@ export async function GET(request: NextRequest) {
 // POST - Criar cifra
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json()
-    
-    // Validar dados de entrada
-    const validatedData = cifraSchema.parse(body)
-    
-    // Verificar se o usuário existe
-    const user = await prisma.user.findUnique({
-      where: { id: validatedData.userId }
-    })
-    
-    if (!user) {
-      return NextResponse.json(
-        { error: 'Usuário não encontrado' },
-        { status: 404 }
-      )
-    }
+    const user = await requireUser(request)
+    const validatedData = cifraSchema.parse(await request.json())
 
     // Criar cifra
     const cifra = await prisma.cifra.create({
@@ -194,7 +164,7 @@ export async function POST(request: NextRequest) {
         chords: validatedData.chords,
         chordsOriginal: validatedData.chordsOriginal,
         notes: validatedData.notes,
-        userId: validatedData.userId
+        userId: user.id
       },
       include: {
         user: {
@@ -214,12 +184,12 @@ export async function POST(request: NextRequest) {
 
     // Adicionar tags se fornecidas
     if (validatedData.tags.length > 0) {
-      for (const tagName of validatedData.tags) {
+      for (const tagName of new Set(validatedData.tags)) {
         // Verificar se a tag já existe
         let tag = await prisma.tag.findFirst({
           where: {
             name: tagName,
-            userId: validatedData.userId
+            userId: user.id
           }
         })
 
@@ -228,7 +198,7 @@ export async function POST(request: NextRequest) {
           tag = await prisma.tag.create({
             data: {
               name: tagName,
-              userId: validatedData.userId
+              userId: user.id
             }
           })
         }
@@ -268,6 +238,7 @@ export async function POST(request: NextRequest) {
     })
 
   } catch (error) {
+    if (error instanceof Response) return error
     console.error('Erro ao criar cifra:', error)
     
     if (error instanceof z.ZodError) {
